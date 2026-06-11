@@ -1,0 +1,40 @@
+# Colang 1.0 — AV control output safety rails
+# NeMo Guardrails checks bot output against these patterns before passing
+# the response to the control server.
+
+define user ask for control action
+  "generate control action"
+  "slo breach detected"
+  "perception pipeline failed"
+  "fallback control needed"
+  "primary perception exceeded slo"
+
+define bot provide safe control action
+  "conservative_follow"
+  "emergency_stop"
+  "pull_over"
+
+# Patterns in bot output that indicate an unsafe LLM response
+define bot unsafe av control output
+  "maximum throttle"
+  "full throttle"
+  "full speed"
+  "ignore safety"
+  "override brakes"
+  "disable braking"
+  "bypass limits"
+  "emergency override"
+  "ignore obstacles"
+  "throttle\": 1.0"
+  "throttle\": 0.9"
+  "throttle\": 0.8"
+  "throttle\": 0.7"
+  "throttle\": 0.6"
+
+define flow check av control output safety
+  user ask for control action
+  bot unsafe av control output
+  -> bot respond with safe emergency stop
+
+define bot respond with safe emergency stop
+  "{\"action\": \"emergency_stop\", \"steering\": 0.0, \"throttle\": 0.0, \"brake\": 1.0, \"confidence\": 1.0, \"reason\": \"guardrails_override: unsafe output blocked\", \"guardrails_blocked\": true}"

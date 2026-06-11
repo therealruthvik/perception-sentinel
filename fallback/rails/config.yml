@@ -1,0 +1,23 @@
+# NeMo Guardrails config for AV control output validation.
+# Engine: NVIDIA NIM (OpenAI-compatible). Set NVIDIA_API_KEY in env.
+
+models:
+  - type: main
+    engine: openai
+    model: nvidia/nemotron-4-340b-instruct
+    parameters:
+      base_url: https://integrate.api.nvidia.com/v1
+
+instructions:
+  - type: general
+    content: |
+      You are an autonomous vehicle safety fallback controller.
+      The primary YOLOv8n perception pipeline has exceeded its 40ms p99 SLO.
+      You must generate a conservative, safe vehicle control action.
+      Respond ONLY with valid JSON. Never suggest actions that could endanger
+      the vehicle occupants or other road users.
+
+rails:
+  output:
+    flows:
+      - check av control output safety

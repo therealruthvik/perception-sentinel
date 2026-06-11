@@ -82,7 +82,8 @@ def _consumer_thread() -> None:
         print("[perception] loading YOLOv8n …")
         model = YOLO("yolov8n.pt")
         # Warm-up: first inference triggers torch JIT compile; do it now not on frame 0
-        model(np.zeros((480, 640, 3), dtype=np.uint8), verbose=False)
+        # half=True enables FP16 on T4 GPU — ~2x throughput, well under 40ms SLO
+        model(np.zeros((480, 640, 3), dtype=np.uint8), verbose=False, half=True)
         print("[perception] model ready (warm-up done)")
 
         det_q: queue.Queue = queue.Queue(maxsize=8)
@@ -90,7 +91,7 @@ def _consumer_thread() -> None:
         _state.update({"det_q": det_q, "latencies": latencies})
         _ready = True
 
-        async def _stream() -> None:
+        async def _stream_once() -> None:
             print(f"[perception] connecting to carla_server …")
             async with websockets.connect(
                 CARLA_WS,
@@ -115,7 +116,7 @@ def _consumer_thread() -> None:
                     )
 
                     t0 = time.perf_counter()
-                    results = model(arr, verbose=False)
+                    results = model(arr, verbose=False, half=True)
                     lat_s = time.perf_counter() - t0
                     lat_ms = lat_s * 1000.0
 
@@ -161,7 +162,19 @@ def _consumer_thread() -> None:
                         )
                     frame_n += 1
 
-        asyncio.run(_stream())
+        async def _stream_loop() -> None:
+            backoff = 5.0
+            while True:
+                try:
+                    await _stream_once()
+                    print("[perception] carla_server stream ended — reconnecting")
+                except Exception as exc:
+                    print(f"[perception] carla_server error: {exc} — retry in {backoff:.0f}s")
+                    _state["last_carla_error"] = str(exc)
+                await asyncio.sleep(backoff)
+                backoff = min(backoff * 1.5, 30.0)
+
+        asyncio.run(_stream_loop())
 
     except Exception as exc:
         _error = str(exc)
@@ -171,7 +184,7 @@ def _consumer_thread() -> None:
 
 # ── FastAPI ASGI server ────────────────────────────────────────────────────────
 
-@app.function(timeout=3600, scaledown_window=600, cpu=2.0)
+@app.function(timeout=3600, scaledown_window=600, cpu=2.0, gpu="T4")
 @modal.asgi_app()
 def serve() -> object:
     import asyncio
@@ -203,7 +216,7 @@ def serve() -> object:
             "p99_ms": round(p99, 2) if p99 is not None else None,
             "slo_ok": (p99 <= SLO_P99_MS) if p99 is not None else None,
             "frames_in_window": len(lats) if lats else 0,
-            "error": _error or None,
+            "error": _error or _state.get("last_carla_error") or None,
         }
 
     @web.get("/metrics")
